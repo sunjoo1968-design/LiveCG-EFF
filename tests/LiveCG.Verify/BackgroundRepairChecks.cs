@@ -75,6 +75,13 @@ internal static class BackgroundRepairChecks
             Stroke=new(4,"#FFFF00"){Highlight=false}
         };
         job.BlurFocus=new(){WholeFrame=true,IncludeInWebm=true,BlurPixels=4,TransitionFrames=15,Steps=[step]};
+        var pasted = job.Snapshot();
+        pasted.Regions = LayerGraph.Copy(job.Regions);
+        pasted.BlurFocus = null;
+        check(JobEffectBundle.FromJob(job)!.ApplyTo(pasted) &&
+              pasted.BlurFocus?.Steps.Single().RegionId == pasted.Regions.Single().Id,
+            "the copied focus bundle refers to the receiving WebM region");
+        job = pasted;
         var plan=PlaybackPlan.Create(job,options);
         check(plan.WebmFrameCount-plan.TimelineWebmFrameCount==90,"WebM includes the authored transition, one-second holds and clean return when enabled");
         var webm=Path.Combine(path,"focus-motion.webm");

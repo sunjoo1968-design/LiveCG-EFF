@@ -21,6 +21,12 @@ public static class LayerGraph
         var ids=regions.SelectMany(r=>r.Masks).Select(m=>m.Id).ToArray();if(ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("중복된 마스크 ID입니다.");
     }
     public static List<EffectRegion> Copy(IEnumerable<EffectRegion> regions,bool newIds=true)=>Copy(regions,out _,newIds);
+    public static (List<EffectRegion> Regions, BlurFocus? Focus) CopyWithFocus(IEnumerable<EffectRegion> regions, BlurFocus? focus)
+    {
+        var copies=Copy(regions,out var ids);
+        return (copies,focus?.Remap(ids));
+    }
+
     public static List<EffectRegion> Copy(IEnumerable<EffectRegion> regions,out Dictionary<Guid,Guid> idMap,bool newIds=true)
     {
         var source=regions.ToList();var copies=source.Select(r=>r.Copy(newIds)).ToList();idMap=source.Select((r,i)=>(r.Id,Next:copies[i].Id)).ToDictionary(x=>x.Id,x=>x.Next);

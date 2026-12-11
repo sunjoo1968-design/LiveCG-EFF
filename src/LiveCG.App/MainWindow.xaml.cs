@@ -418,11 +418,7 @@ public partial class MainWindow : Window
         if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 기존 영역과 타임라인을 교체할까요?","일괄 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         foreach(var job in targets)
         {
-            var copies=LayerGraph.Copy(_current.Regions,out var idMap);
-            if(!string.Equals(job.SourcePath,_current.SourcePath,StringComparison.OrdinalIgnoreCase))
-                foreach(var r in copies){r.Cutout=null;r.DigitDividers=[];}
-            job.Regions=copies;
-            job.BlurFocus=_current.BlurFocus?.Remap(idMap);
+            (job.Regions,job.BlurFocus)=LayerGraph.CopyWithFocus(_current.Regions,_current.BlurFocus);
             job.Playback=_current.Playback with{};
             job.Status="영역·클립 적용";
             job.Progress=0;
@@ -572,7 +568,7 @@ public partial class MainWindow : Window
     {
         if(_busy||_current is null||!CommitClip(true)||!CommitRegion(true)||!CommitMask(true)||!CommitVideo(true))return;
         var dialog=new SaveFileDialog{Filter="LiveCG 템플릿|*.livecg-template.json",FileName="효과타임라인.livecg-template.json"};
-        if(dialog.ShowDialog(this)==true)try{var copies=LayerGraph.Copy(_current.Regions,out var idMap);foreach(var r in copies){r.Cutout=null;r.DigitDividers=[];}DocumentStore.Save(dialog.FileName,new TemplateDocument{Regions=copies,BlurFocus=_current.BlurFocus?.Remap(idMap),Playback=_current.Playback with{},Video=_video with{}});Notify("영역·구간·순차 블러·영상 옵션을 템플릿으로 저장했습니다.");}catch(Exception ex){Error(ex);}
+        if(dialog.ShowDialog(this)==true)try{var (regions,focus)=LayerGraph.CopyWithFocus(_current.Regions,_current.BlurFocus);DocumentStore.Save(dialog.FileName,new TemplateDocument{Regions=regions,BlurFocus=focus,Playback=_current.Playback with{},Video=_video with{}});Notify("영역·구간·순차 블러·영상 옵션을 템플릿으로 저장했습니다.");}catch(Exception ex){Error(ex);}
     }
     private void ApplyTemplate(object sender,RoutedEventArgs e)
     {
@@ -581,8 +577,8 @@ public partial class MainWindow : Window
         try
         {
             var template=DocumentStore.Load<TemplateDocument>(dialog.FileName);
-            if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 영역·타임라인과 영상 옵션을 교체할까요?","템플릿 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-            foreach(var job in targets){var copies=LayerGraph.Copy(template.Regions,out var idMap);foreach(var r in copies){r.Cutout=null;r.DigitDividers=[];}job.Regions=copies;job.BlurFocus=template.BlurFocus?.Remap(idMap);job.Playback=template.Playback with{};job.Status="템플릿 적용";job.Progress=0;}
+            if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 영역·타임라인·순차 블러 강조와 영상 옵션을 교체할까요?","템플릿 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            foreach(var job in targets){(job.Regions,job.BlurFocus)=LayerGraph.CopyWithFocus(template.Regions,template.BlurFocus);job.Playback=template.Playback with{};job.Status="템플릿 적용";job.Progress=0;}
             _region=null;_clip=null;_video=template.Video;ShowVideo();DisplayJob(_current);MarkEdited(true);
             if(EffectCompatibilityMessage(template.Regions) is { } notice)Notify(notice);
         }catch(Exception ex){Error(ex);}
