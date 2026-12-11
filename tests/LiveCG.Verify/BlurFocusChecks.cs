@@ -101,11 +101,18 @@ internal static class BlurFocusChecks
         enhanced.BlurFocus=focus with{TransitionFrames=42};
         if(enhanced.BlurFocus.FramesAt(24)!=42||enhanced.BlurFocus.FramesAt(60)!=42)
             throw new InvalidDataException("Authored transition frame count changes when switching FPS.");
+        var pasted = enhanced.Snapshot();
+        pasted.Regions = [];
+        pasted.BlurFocus = null;
+        if (!JobEffectBundle.FromJob(enhanced)!.ApplyTo(pasted))
+            throw new InvalidDataException("The focus bundle did not paste onto the OBS fixture.");
+        enhanced = pasted;
         var enhancedEntry=LinkedOutput.SourceTarget(enhanced,"");
         enhanced.OutputPath=enhancedEntry;
         await LinkedOutput.ExportAsync(enhanced,new(),enhancedEntry,default);
         var loader=File.ReadAllText(enhancedEntry);
-        enhanced.BlurFocus.Steps[1]=enhanced.BlurFocus.Steps[1] with{Graphic=Graphic(SKColors.Magenta)};
+        var pastedFocus=enhanced.BlurFocus??throw new InvalidDataException("The pasted OBS fixture has no focus settings.");
+        pastedFocus.Steps[1]=pastedFocus.Steps[1] with{Graphic=Graphic(SKColors.Magenta)};
         DocumentStore.Save(enhancedProject,new ProjectDocument{Jobs=[enhanced]});
         File.WriteAllText(Path.Combine(folder, "blur-focus-test.json"), JsonSerializer.Serialize(new { entry, timelineEntry,enhancedEntry,enhancedProject,loader }));
     }

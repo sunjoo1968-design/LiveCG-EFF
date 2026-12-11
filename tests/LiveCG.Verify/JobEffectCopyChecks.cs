@@ -272,5 +272,195 @@ internal static class JobEffectCopyChecks
         var doc = new ProjectDocument { Jobs = [sourceJob, targetJob, freshTarget, multiSource, multiTarget] };
         doc.Validate();
         check(true, "pasted multi-job project passes full schema validation");
+
+        // BlurFocus-only source (0 timeline clips) copies and pastes regions + remapped focus steps onto identical-layout targets
+        var focusBg = new EffectRegion { Name = "블러 배경", Bounds = new(0.05, 0.05, 0.9, 0.9), ContentOnly = false, CutoutEnabled = false };
+        var focusStep1 = new EffectRegion
+        {
+            Name = "메인 혜택",
+            Bounds = new(0.1, 0.15, 0.7, 0.25),
+            ContentOnly = true,
+            SeparationTarget = SeparationTarget.Text,
+            TextInkColor = "#FFFFFF",
+            DigitDividers = [0.5]
+        };
+        var focusStep2 = new EffectRegion
+        {
+            Name = "특가 가격",
+            Bounds = new(0.12, 0.55, 0.65, 0.22),
+            ContentOnly = true,
+            BackgroundRepair = new BackgroundRepairSettings { Mode = BackgroundRepairMode.Automatic }
+        };
+        var focusOnlySource = new ImageJob
+        {
+            SourcePath = @"C:\test\focus_src.png",
+            Width = 1080,
+            Height = 1920,
+            Regions = [focusBg, focusStep1, focusStep2],
+            BlurFocus = new BlurFocus
+            {
+                WholeFrame = false,
+                BackgroundId = focusBg.Id,
+                BlurPixels = 18,
+                TransitionFrames = 15,
+                PlayTimelineBeforeFocus = true,
+                IncludeInWebm = true,
+                Steps =
+                [
+                    new BlurFocusStep(focusStep1.Id, StrengthLevel.Strong)
+                    {
+                        DirectSlot = 1,
+                        FitPercent = 85,
+                        Placement = new NormalizedRect(0.08, 0.25, 0.84, 0.3),
+                        Crop = new BlurFocusCrop(0.02, 0.02, 0.02, 0.02),
+                        Stroke = new BlurFocusStroke(4, "#FFE066"),
+                        Entrance = BlurFocusEntrance.RotateZoom,
+                        RotationDegrees = -18
+                    },
+                    new BlurFocusStep(focusStep2.Id, StrengthLevel.VeryStrong)
+                    {
+                        DirectSlot = 2,
+                        FitPercent = 100,
+                        Entrance = BlurFocusEntrance.SlideZoom,
+                        SlideAmount = 0.5
+                    }
+                ]
+            }
+        };
+
+        check(JobEffectBundle.CanCopy(focusOnlySource), "CanCopy recognizes BlurFocus-only source with zero timeline clips");
+        var focusBundle = JobEffectBundle.FromJob(focusOnlySource) ?? throw new InvalidDataException("The focus-only bundle was not created.");
+        check(focusBundle.ClipCount == 0 && focusBundle.FocusStepCount == 2 && focusBundle.IsUnchangedSource(focusOnlySource),
+            "FromJob captures BlurFocus steps and unchanged signature even with zero clips");
+
+        var blankSameLayout = new ImageJob { SourcePath = @"C:\test\focus_dst1.png", Width = 1080, Height = 1920 };
+        var focusPaste1 = focusBundle.ApplyDetailed(blankSameLayout);
+        var resolved1 = blankSameLayout.BlurFocus?.ForOutput(blankSameLayout.Regions);
+        check(focusPaste1.Applied && focusPaste1.CreatedRegions &&
+              blankSameLayout.Regions.Count == 3 &&
+              blankSameLayout.Regions.Select(r => r.Id).Intersect(focusOnlySource.Regions.Select(r => r.Id)).Count() == 0 &&
+              blankSameLayout.Regions[1].DigitDividers.Count == 0 &&
+              blankSameLayout.Regions[1].SeparationTarget == SeparationTarget.Text &&
+              blankSameLayout.Regions[2].BackgroundRepair.Mode == BackgroundRepairMode.Automatic &&
+              resolved1 is not null && resolved1.Steps.Count == 2 &&
+              resolved1.BackgroundId == blankSameLayout.Regions[0].Id &&
+              resolved1.Steps[0].RegionId == blankSameLayout.Regions[1].Id &&
+              resolved1.Steps[1].RegionId == blankSameLayout.Regions[2].Id &&
+              resolved1.IncludeInWebm && resolved1.TransitionFrames == 15 &&
+              resolved1.Steps[0].FitPercent == 85 &&
+              resolved1.Steps[0].Entrance == BlurFocusEntrance.RotateZoom &&
+              resolved1.Steps[0].Stroke?.Color == "#FFE066" &&
+              resolved1.Steps[1].Entrance == BlurFocusEntrance.SlideZoom,
+            "pasting BlurFocus-only bundle onto empty same-layout image creates all focus regions and remaps full v1.6.15 focus properties");
+
+        // Updating BlurFocus on source and re-pasting onto target that already has the 3 matching regions updates BlurFocus without duplicating regions
+        var prevFocus = focusOnlySource.BlurFocus!;
+        focusOnlySource.BlurFocus = prevFocus with
+        {
+            BlurPixels = 26,
+            Steps = [prevFocus.Steps[1], prevFocus.Steps[0]]
+        };
+        check(!focusBundle.IsUnchangedSource(focusOnlySource), "modifying source BlurFocus marks source as changed relative to prior bundle");
+        var updatedFocusBundle = JobEffectBundle.FromJob(focusOnlySource)!;
+        var existingIdsBefore = blankSameLayout.Regions.Select(r => r.Id).ToArray();
+        var focusPaste2 = updatedFocusBundle.ApplyDetailed(blankSameLayout);
+        var resolved2 = blankSameLayout.BlurFocus?.ForOutput(blankSameLayout.Regions);
+        check(focusPaste2.Applied && !focusPaste2.CreatedRegions &&
+              blankSameLayout.Regions.Count == 3 &&
+              blankSameLayout.Regions.Select(r => r.Id).SequenceEqual(existingIdsBefore) &&
+              resolved2 is not null && Math.Abs(resolved2.BlurPixels - 26) < 1e-9 &&
+              resolved2.Steps[0].RegionId == existingIdsBefore[2] &&
+              resolved2.Steps[1].RegionId == existingIdsBefore[1],
+            "re-pasting updated BlurFocus onto existing same-layout regions updates order and settings without duplicating layers");
+
+        // WholeFrame BlurFocus also copies and pastes cleanly onto empty or partial targets
+        var wholeFrameSource = new ImageJob
+        {
+            SourcePath = @"C:\test\whole_src.png",
+            Width = 1080,
+            Height = 1920,
+            Regions = [focusStep1.Copy()],
+            BlurFocus = new BlurFocus
+            {
+                WholeFrame = true,
+                BlurPixels = 14,
+                Steps = [new BlurFocusStep(Guid.Empty, StrengthLevel.Strong)]
+            }
+        };
+        wholeFrameSource.BlurFocus = wholeFrameSource.BlurFocus with { Steps = [new BlurFocusStep(wholeFrameSource.Regions[0].Id, StrengthLevel.Strong)] };
+        var wholeTarget = new ImageJob { SourcePath = @"C:\test\whole_dst.png", Width = 1080, Height = 1920 };
+        check(JobEffectBundle.FromJob(wholeFrameSource)!.ApplyTo(wholeTarget) &&
+              wholeTarget.Regions.Count == 1 &&
+              wholeTarget.BlurFocus?.WholeFrame == true &&
+              wholeTarget.BlurFocus.ForOutput(wholeTarget.Regions)?.Steps.Single().RegionId == wholeTarget.Regions[0].Id,
+            "WholeFrame BlurFocus bundle copies and remaps onto regionless target");
+
+        var focusProject = new ProjectDocument { Jobs = [focusOnlySource, blankSameLayout, wholeFrameSource, wholeTarget] };
+        focusProject.Validate();
+        check(true, "pasted BlurFocus jobs pass full ProjectDocument validation");
+
+        var mixed = focusOnlySource.Snapshot();
+        mixed.Regions[1].Clips = [new() { Duration = 1, Options = new() { Kind = EffectKind.Glow } }];
+        var mixedBundle = JobEffectBundle.FromJob(mixed)!;
+        var targetBackground = focusBg.Copy();
+        var partial = new ImageJob
+        {
+            SourcePath = @"C:\test\partial_focus.png", Width = 1080, Height = 1920, Regions = [targetBackground]
+        };
+        check(mixedBundle.ApplyDetailed(partial) == new PasteApplyResult(true, true) &&
+              partial.BlurFocus?.BackgroundId == targetBackground.Id && targetBackground.Clips.Count == 0 &&
+              partial.Regions.SelectMany(region => region.Clips).Count() == 1 &&
+              partial.Regions.Single(region => region.Clips.Count > 0).Name == focusStep1.Name,
+            "a mixed bundle routes the timeline clip to the newly created emphasis region only");
+
+        var hidden = focusOnlySource.Snapshot();
+        hidden.Regions[2].Enabled = false;
+        var hiddenTarget = new ImageJob { SourcePath = @"C:\test\hidden_focus.png", Width = 1080, Height = 1920 };
+        check(JobEffectBundle.FromJob(hidden)!.ApplyTo(hiddenTarget) && hiddenTarget.BlurFocus!.Steps.Count == 2 &&
+              hiddenTarget.BlurFocus.ForOutput(hiddenTarget.Regions)?.Steps.Count == 1,
+            "the clipboard retains authored but hidden focus steps without showing them in output");
+        hiddenTarget.Regions[2].Enabled = true;
+        check(hiddenTarget.BlurFocus!.ForOutput(hiddenTarget.Regions)?.Steps.Select(step => step.DirectSlot).SequenceEqual(new int?[] {2,1}) == true,
+            "revealing a pasted focus layer restores its original shortcut and order");
+
+        var full = new ImageJob
+        {
+            SourcePath = @"C:\test\full_focus.png", Width = 1080, Height = 1920,
+            Regions = Enumerable.Range(0, 100).Select(i => new EffectRegion
+            {
+                Name = $"기존 {i}", Bounds = new(.01,.01,.02,.02),
+                Clips = [new() { Duration = 1, Options = new() { Kind = EffectKind.Sweep } }]
+            }).ToList()
+        };
+        var originalClips = full.Regions.Select(region => region.Clips[0].Id).ToArray();
+        var rejected = false;
+        try { mixedBundle.ApplyDetailed(full); }
+        catch (InvalidDataException) { rejected = true; }
+        check(rejected && full.BlurFocus is null && full.Regions.Count == 100 &&
+              full.Regions.Select(region => region.Clips.Single().Id).SequenceEqual(originalClips),
+            "the 100-region limit rejects a mixed paste without modifying any existing clips");
+
+        var templateJob = focusOnlySource.Snapshot();
+        templateJob.Regions[1].Cutout = new MaskBuffer(2, 2, [0, 255, 255, 0]).Encode();
+        var (templateRegions, templateFocus) = LayerGraph.CopyWithFocus(templateJob.Regions,templateJob.BlurFocus);
+        var template = new TemplateDocument { Regions = templateRegions, BlurFocus = templateFocus };
+        var templatePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.livecg-template.json");
+        try
+        {
+            DocumentStore.Save(templatePath,template);
+            var loaded = DocumentStore.Load<TemplateDocument>(templatePath);
+            var (copiedRegions, copiedFocus) = LayerGraph.CopyWithFocus(loaded.Regions,loaded.BlurFocus);
+            check(copiedFocus?.ForOutput(copiedRegions)?.Steps.Select(step => step.DirectSlot).SequenceEqual(new int?[] {2,1}) == true &&
+                  copiedRegions[1].Cutout?.MaskPng == templateJob.Regions[1].Cutout!.MaskPng &&
+                  copiedRegions[1].DigitDividers.SequenceEqual(templateJob.Regions[1].DigitDividers),
+                "template round trip and batch layout copy preserve focus IDs, precision mask and digit dividers");
+            DocumentStore.Save(templatePath,new TemplateDocument { Regions = templateRegions });
+            var previous = DocumentStore.Load<TemplateDocument>(templatePath);
+            var (previousRegions, noFocus) = LayerGraph.CopyWithFocus(previous.Regions,previous.BlurFocus);
+            check(noFocus is null && previousRegions[1].Cutout?.MaskPng == templateJob.Regions[1].Cutout!.MaskPng &&
+                  previousRegions[1].DigitDividers.SequenceEqual(templateJob.Regions[1].DigitDividers),
+                "templates saved without blur focus still preserve the manual mask and digit dividers");
+        }
+        finally { if (File.Exists(templatePath)) File.Delete(templatePath); }
     }
 }

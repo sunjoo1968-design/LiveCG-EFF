@@ -416,13 +416,20 @@ public partial class MainWindow : Window
         if(_busy||_current is null||!CommitClip(true)||!CommitRegion(true))return;
         var targets=SelectedJobs().Where(j=>j!=_current).ToList();if(targets.Count==0){Notify("Ctrl/Shift로 적용 대상 파일을 함께 선택하세요.");return;}
         if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 기존 영역과 타임라인을 교체할까요?","일괄 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-        foreach(var job in targets){job.Regions=LayerGraph.Copy(_current.Regions);job.Playback=_current.Playback with{};job.Status="영역·클립 적용";job.Progress=0;}
-        MarkEdited(true);Notify("선택 파일에 영역과 타임라인을 비율 좌표로 적용했습니다.");
+        foreach(var job in targets)
+        {
+            (job.Regions,job.BlurFocus)=LayerGraph.CopyWithFocus(_current.Regions,_current.BlurFocus);
+            job.Playback=_current.Playback with{};
+            job.Status="영역·클립 적용";
+            job.Progress=0;
+        }
+        MarkEdited(true);Notify("선택 파일에 영역·타임라인·순차 블러 강조를 비율 좌표로 적용했습니다.");
     }
 
     private void RefreshTimeline()
     {
         var previousLoading=_loading;_loading=true;SectionModeBox.SelectedIndex=_current?.Playback.ByEffects==false?1:0;_loading=previousLoading;var resolved=ResolvedVideo;var plan=_current is null?null:PlaybackPlan.Create(_current,_video);AutoDurationText.Text=$"{resolved.ActualDuration:0.00}초 · {resolved.FrameCount:N0}프레임"+(plan?.Enabled==true?$"\nWebM {plan.WebmDuration:0.##}초 · {plan.Repeats}회 / OBS 무한":"");
+        if(BlurFocusButton is not null){var activeFocus=_current?.BlurFocus?.ForOutput(_current.Regions);BlurFocusButton.Content=activeFocus is null?"순차 블러 강조":$"순차 블러 강조 · {activeFocus.Steps.Count}단계 적용됨";}
         Preview.OutputOpacity=plan?.Opacity(_time)??1;
         ExitPlaybackButton.IsEnabled=!_busy&&_current?.Playback.Enabled==true&&_current.Playback.ExitEnabled!=false;
         RefreshOutputSettings();TimelineEditor.SetVideo(_video);TimelineEditor.CursorTime=_time;TimelineEditor.InvalidateVisual();
@@ -561,7 +568,7 @@ public partial class MainWindow : Window
     {
         if(_busy||_current is null||!CommitClip(true)||!CommitRegion(true)||!CommitMask(true)||!CommitVideo(true))return;
         var dialog=new SaveFileDialog{Filter="LiveCG 템플릿|*.livecg-template.json",FileName="효과타임라인.livecg-template.json"};
-        if(dialog.ShowDialog(this)==true)try{DocumentStore.Save(dialog.FileName,new TemplateDocument{Regions=LayerGraph.Copy(_current.Regions),Playback=_current.Playback with{},Video=_video with{}});Notify("영역·구간·영상 옵션을 템플릿으로 저장했습니다.");}catch(Exception ex){Error(ex);}
+        if(dialog.ShowDialog(this)==true)try{var (regions,focus)=LayerGraph.CopyWithFocus(_current.Regions,_current.BlurFocus);DocumentStore.Save(dialog.FileName,new TemplateDocument{Regions=regions,BlurFocus=focus,Playback=_current.Playback with{},Video=_video with{}});Notify("영역·구간·순차 블러·영상 옵션을 템플릿으로 저장했습니다.");}catch(Exception ex){Error(ex);}
     }
     private void ApplyTemplate(object sender,RoutedEventArgs e)
     {
@@ -570,8 +577,8 @@ public partial class MainWindow : Window
         try
         {
             var template=DocumentStore.Load<TemplateDocument>(dialog.FileName);
-            if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 영역·타임라인과 영상 옵션을 교체할까요?","템플릿 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-            foreach(var job in targets){job.Regions=LayerGraph.Copy(template.Regions);job.Playback=template.Playback with{};job.Status="템플릿 적용";job.Progress=0;}
+            if(MessageBox.Show(this,$"선택한 {targets.Count}개 파일의 영역·타임라인·순차 블러 강조와 영상 옵션을 교체할까요?","템플릿 적용",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            foreach(var job in targets){(job.Regions,job.BlurFocus)=LayerGraph.CopyWithFocus(template.Regions,template.BlurFocus);job.Playback=template.Playback with{};job.Status="템플릿 적용";job.Progress=0;}
             _region=null;_clip=null;_video=template.Video;ShowVideo();DisplayJob(_current);MarkEdited(true);
             if(EffectCompatibilityMessage(template.Regions) is { } notice)Notify(notice);
         }catch(Exception ex){Error(ex);}
